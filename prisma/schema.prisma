@@ -1,0 +1,654 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ──────────────────────────────────────────────
+// Enums
+// ──────────────────────────────────────────────
+
+enum Role {
+  ATTENDEE
+  ORGANIZER
+  SPEAKER
+  ADMIN
+}
+
+enum EventStatus {
+  DRAFT
+  UPCOMING
+  LIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum ConnectionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  BLOCKED
+}
+
+enum MatchSignalType {
+  SHARED_EVENT
+  SHARED_SESSION
+  SHARED_DISCUSSION
+  SHARED_INTEREST
+  SAVED_RESOURCE
+  SIMILAR_QUESTIONS
+  ENGAGEMENT_SIMILARITY
+  ORGANIZER_INTENT
+  TOPIC_SIMILARITY
+}
+
+enum AIOutputType {
+  DISCUSSION_SUMMARY
+  EVENT_RECAP
+  MATCH_EXPLANATION
+  INTRO_OPENER
+  KEY_TAKEAWAYS
+  TOPIC_EXTRACTION
+  SPEAKER_INSIGHTS
+  FOLLOWUP_PROMPTS
+}
+
+enum NotificationType {
+  REPLY
+  MENTION
+  NEW_RESOURCE
+  ANNOUNCEMENT
+  RECAP_READY
+  NEW_MATCH
+  CONNECTION_REQUEST
+  CONNECTION_ACCEPTED
+  NEW_FOLLOWER
+}
+
+enum EngagementAction {
+  EVENT_JOIN
+  SESSION_VIEW
+  DISCUSSION_POST
+  QUESTION_ASK
+  RESOURCE_SAVE
+  REACTION
+  SPEAKER_FOLLOW
+  PROFILE_VIEW
+}
+
+enum ReactionType {
+  LIKE
+  INSIGHTFUL
+  QUESTION
+  FIRE
+}
+
+enum ResourceType {
+  RECORDING
+  SLIDES
+  DOCUMENT
+  EXTERNAL_LINK
+  GITHUB_REPO
+  NOTES
+  READING
+}
+
+// ──────────────────────────────────────────────
+// Auth — required models for better-auth
+// ──────────────────────────────────────────────
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean
+  image         String?
+  createdAt     DateTime
+  updatedAt     DateTime
+
+  profile          Profile?
+  sessions         Session[]
+  accounts         Account[]
+  ownedEvents      Event[]
+  eventMemberships EventMember[]
+  speakerProfile   Speaker?
+  discussions      Discussion[]
+  discussionPosts  DiscussionPost[]
+  comments         Comment[]
+  reactions        Reaction[]
+  bookmarks        Bookmark[]
+  resources        Resource[]
+  userInterests    UserInterest[]
+  connectionsFrom  Connection[]     @relation("ConnectionFrom")
+  connectionsTo    Connection[]     @relation("ConnectionTo")
+  followingUsers   Follow[]         @relation("Follower")
+  followedByUsers  Follow[]         @relation("Following")
+  matchesAsSource  MatchScore[]     @relation("MatchSource")
+  matchesAsTarget  MatchScore[]     @relation("MatchTarget")
+  engagementEvents EngagementEvent[]
+  notifications    Notification[]
+  aiOutputs        AIOutput[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime
+  updatedAt DateTime
+  ipAddress String?
+  userAgent String?
+  userId    String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime
+  updatedAt             DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String    @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime?
+  updatedAt  DateTime?
+
+  @@map("verification")
+}
+
+// ──────────────────────────────────────────────
+// Profile
+// ──────────────────────────────────────────────
+
+model Profile {
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  role                Role     @default(ATTENDEE)
+  bio                 String?
+  title               String?
+  company             String?
+  location            String?
+  website             String?
+  twitterHandle       String?
+  linkedinUrl         String?
+  githubHandle        String?
+  avatarUrl           String?
+  onboardingCompleted Boolean  @default(false)
+  networkingGoals     String?
+  learningFocus       String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("profile")
+}
+
+// ──────────────────────────────────────────────
+// Interests / Topics
+// ──────────────────────────────────────────────
+
+model Interest {
+  id          String  @id @default(cuid())
+  name        String  @unique
+  slug        String  @unique
+  category    String?
+  description String?
+
+  userInterests      UserInterest[]
+  eventTopics        EventTopic[]
+  eventSessionTopics EventSessionTopic[]
+  speakerTopics      SpeakerTopic[]
+
+  @@map("interest")
+}
+
+model UserInterest {
+  id         String @id @default(cuid())
+  userId     String
+  interestId String
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interest Interest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, interestId])
+  @@index([userId])
+  @@map("user_interest")
+}
+
+// ──────────────────────────────────────────────
+// Events
+// ──────────────────────────────────────────────
+
+model Event {
+  id               String      @id @default(cuid())
+  slug             String      @unique
+  title            String
+  description      String?
+  bannerUrl        String?
+  category         String?
+  status           EventStatus @default(UPCOMING)
+  startsAt         DateTime?
+  endsAt           DateTime?
+  timezone         String?
+  isPublic         Boolean     @default(true)
+  networkingIntent String?
+  communityGoals   String?
+  organizerId      String
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  organizer    User              @relation(fields: [organizerId], references: [id])
+  members      EventMember[]
+  topics       EventTopic[]
+  sessions     EventSession[]
+  discussions  Discussion[]
+  resources    Resource[]
+  aiOutputs    AIOutput[]
+  prompts      OrganizerPrompt[]
+
+  @@index([organizerId])
+  @@index([status])
+  @@map("event")
+}
+
+model EventMember {
+  id       String   @id @default(cuid())
+  eventId  String
+  userId   String
+  joinedAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([eventId])
+  @@index([userId])
+  @@map("event_member")
+}
+
+model EventTopic {
+  id         String @id @default(cuid())
+  eventId    String
+  interestId String
+
+  event    Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  interest Interest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, interestId])
+  @@map("event_topic")
+}
+
+// ──────────────────────────────────────────────
+// Speakers & Event Sessions
+// ──────────────────────────────────────────────
+
+model Speaker {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  headline  String?
+  bio       String?
+  avatarUrl String?
+  website   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topics   SpeakerTopic[]
+  sessions EventSession[]
+
+  @@map("speaker")
+}
+
+model SpeakerTopic {
+  id         String @id @default(cuid())
+  speakerId  String
+  interestId String
+
+  speaker  Speaker  @relation(fields: [speakerId], references: [id], onDelete: Cascade)
+  interest Interest @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@unique([speakerId, interestId])
+  @@map("speaker_topic")
+}
+
+model EventSession {
+  id           String    @id @default(cuid())
+  eventId      String
+  speakerId    String?
+  title        String
+  description  String?
+  startsAt     DateTime?
+  endsAt       DateTime?
+  recordingUrl String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  event     Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  speaker   Speaker?            @relation(fields: [speakerId], references: [id])
+  topics    EventSessionTopic[]
+  reactions Reaction[]
+  aiOutputs AIOutput[]
+
+  @@index([eventId])
+  @@map("event_session")
+}
+
+model EventSessionTopic {
+  id             String @id @default(cuid())
+  eventSessionId String
+  interestId     String
+
+  eventSession EventSession @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
+  interest     Interest     @relation(fields: [interestId], references: [id], onDelete: Cascade)
+
+  @@unique([eventSessionId, interestId])
+  @@map("event_session_topic")
+}
+
+// ──────────────────────────────────────────────
+// Discussions
+// ──────────────────────────────────────────────
+
+model Discussion {
+  id         String   @id @default(cuid())
+  eventId    String
+  authorId   String
+  title      String
+  isPinned   Boolean  @default(false)
+  isQuestion Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  event     Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  author    User             @relation(fields: [authorId], references: [id])
+  posts     DiscussionPost[]
+  aiOutputs AIOutput[]
+
+  @@index([eventId])
+  @@index([authorId])
+  @@map("discussion")
+}
+
+model DiscussionPost {
+  id           String   @id @default(cuid())
+  discussionId String
+  authorId     String
+  content      String
+  parentId     String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  discussion Discussion       @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  author     User             @relation(fields: [authorId], references: [id])
+  parent     DiscussionPost?  @relation("PostReplies", fields: [parentId], references: [id])
+  replies    DiscussionPost[] @relation("PostReplies")
+  reactions  Reaction[]
+
+  @@index([discussionId])
+  @@index([authorId])
+  @@index([parentId])
+  @@map("discussion_post")
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  authorId  String
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author    User       @relation(fields: [authorId], references: [id])
+  reactions Reaction[]
+
+  @@index([authorId])
+  @@map("comment")
+}
+
+model Reaction {
+  id               String       @id @default(cuid())
+  type             ReactionType
+  userId           String
+  discussionPostId String?
+  commentId        String?
+  eventSessionId   String?
+  createdAt        DateTime     @default(now())
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  discussionPost DiscussionPost? @relation(fields: [discussionPostId], references: [id], onDelete: Cascade)
+  comment        Comment?        @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  eventSession   EventSession?   @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([discussionPostId])
+  @@map("reaction")
+}
+
+// ──────────────────────────────────────────────
+// Resources
+// ──────────────────────────────────────────────
+
+model Resource {
+  id          String       @id @default(cuid())
+  eventId     String
+  uploaderId  String
+  title       String
+  type        ResourceType
+  url         String
+  description String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  event     Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  uploader  User       @relation(fields: [uploaderId], references: [id])
+  bookmarks Bookmark[]
+  aiOutputs AIOutput[]
+
+  @@index([eventId])
+  @@index([uploaderId])
+  @@map("resource")
+}
+
+model Bookmark {
+  id         String   @id @default(cuid())
+  userId     String
+  resourceId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, resourceId])
+  @@index([userId])
+  @@map("bookmark")
+}
+
+// ──────────────────────────────────────────────
+// Social Graph
+// ──────────────────────────────────────────────
+
+model Connection {
+  id         String           @id @default(cuid())
+  fromUserId String
+  toUserId   String
+  status     ConnectionStatus @default(PENDING)
+  message    String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  fromUser User @relation("ConnectionFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser   User @relation("ConnectionTo", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@unique([fromUserId, toUserId])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@map("connection")
+}
+
+model Follow {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+  @@map("follow")
+}
+
+// ──────────────────────────────────────────────
+// Matchmaking
+// ──────────────────────────────────────────────
+
+model MatchScore {
+  id              String   @id @default(cuid())
+  sourceUserId    String
+  targetUserId    String
+  score           Float
+  signalBreakdown Json?
+  explanation     String?
+  suggestedOpener String?
+  computedAt      DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  sourceUser User          @relation("MatchSource", fields: [sourceUserId], references: [id], onDelete: Cascade)
+  targetUser User          @relation("MatchTarget", fields: [targetUserId], references: [id], onDelete: Cascade)
+  reasons    MatchReason[]
+
+  @@unique([sourceUserId, targetUserId])
+  @@index([sourceUserId])
+  @@index([score])
+  @@map("match_score")
+}
+
+model MatchReason {
+  id           String          @id @default(cuid())
+  matchScoreId String
+  signalType   MatchSignalType
+  weight       Float
+  description  String?
+
+  matchScore MatchScore @relation(fields: [matchScoreId], references: [id], onDelete: Cascade)
+
+  @@index([matchScoreId])
+  @@map("match_reason")
+}
+
+// ──────────────────────────────────────────────
+// Behavioral Signals
+// ──────────────────────────────────────────────
+
+model EngagementEvent {
+  id         String           @id @default(cuid())
+  userId     String
+  action     EngagementAction
+  entityType String
+  entityId   String
+  weight     Float            @default(1.0)
+  metadata   Json?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@map("engagement_event")
+}
+
+// ──────────────────────────────────────────────
+// AI Outputs
+// ──────────────────────────────────────────────
+
+model AIOutput {
+  id             String       @id @default(cuid())
+  type           AIOutputType
+  content        String
+  metadata       Json?
+  userId         String?
+  eventId        String?
+  discussionId   String?
+  resourceId     String?
+  eventSessionId String?
+  createdAt      DateTime     @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  event        Event?        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  discussion   Discussion?   @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  resource     Resource?     @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  eventSession EventSession? @relation(fields: [eventSessionId], references: [id], onDelete: Cascade)
+
+  @@index([type])
+  @@index([eventId])
+  @@map("ai_output")
+}
+
+// ──────────────────────────────────────────────
+// Organizer Tools
+// ──────────────────────────────────────────────
+
+model OrganizerPrompt {
+  id        String   @id @default(cuid())
+  eventId   String
+  prompt    String
+  order     Int      @default(0)
+  createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([eventId])
+  @@map("organizer_prompt")
+}
+
+// ──────────────────────────────────────────────
+// Notifications
+// ──────────────────────────────────────────────
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  type       NotificationType
+  title      String
+  body       String?
+  entityType String?
+  entityId   String?
+  isRead     Boolean          @default(false)
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@map("notification")
+}
